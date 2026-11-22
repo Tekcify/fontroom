@@ -153,6 +153,7 @@
     }
     stage.dataset.theme = state.theme;
     sendFontsAll();
+    if (selecting) renderType();
   }
 
   function onAccent(hex) {
@@ -454,8 +455,8 @@
 
   const urlInput = $("#urlInput");
   const frames = [
-    { el: $("#siteFrame"), msg: $("#siteMsg"), mobile: false, ready: false, sent: new Set() },
-    { el: $("#phoneFrame"), msg: $("#phoneMsg"), mobile: true, ready: false, sent: new Set() }
+    { el: $("#siteFrame"), msg: $("#siteMsg"), mobile: false, ready: false, sent: new Set(), edits: new Map() },
+    { el: $("#phoneFrame"), msg: $("#phoneMsg"), mobile: true, ready: false, sent: new Set(), edits: new Map() }
   ];
   const liveBack = [];
   const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return String(u); } };
@@ -483,7 +484,8 @@
     f.msg.innerHTML = text ? (loading ? '<span class="loading-dot"></span>' : "") + esc(text) : "";
   }
   function unloadFrames() {
-    frames.forEach(f => { f.ready = false; f.sent.clear(); if (f.el.getAttribute("src") && f.el.getAttribute("src") !== "about:blank") f.el.src = "about:blank"; });
+    setSelecting(false);
+    frames.forEach(f => { f.ready = false; f.sent.clear(); f.edits.clear(); if (f.el.getAttribute("src") && f.el.getAttribute("src") !== "about:blank") f.el.src = "about:blank"; });
   }
   function renderLive(force) {
     const url = state.url;
@@ -499,6 +501,8 @@
       const src = `api/preview?url=${encodeURIComponent(url)}${f.mobile ? "&ua=mobile" : ""}`;
       f.el.hidden = false;
       if (!force && f.el.getAttribute("src") === src) return;
+      if (f.el.getAttribute("src") !== src) f.edits.clear();
+      if (sel && sel.f === f) { sel = null; renderType(); }
       f.ready = false; f.sent.clear();
       setMsg(f, `Loading ${hostOf(url)}`, true);
       f.el.src = src;
@@ -525,11 +529,183 @@
     const src = f.el.getAttribute("src");
     if (src && src !== "about:blank") setMsg(f, "");
   }));
+
+  const selBtn = $("#selBtn"), typeBar = $("#typeBar"), typeTools = $("#typeTools"), typeInfo = $("#typeInfo");
+  const CASE_BTNS = [...document.querySelectorAll("#tCase button")];
+  const WEIGHT_NAMES = ALL_WEIGHTS;
+  let selecting = false;
+  let sel = null;
+
+  function postTo(f, m) {
+    try { f.el.contentWindow.postMessage({ fontroom: 1, ...m }, "*"); } catch (e) { /* frame gone */ }
+  }
+  const selProps = () => (sel && sel.f.edits.get(sel.path)) || {};
+  const cur = k => { const p = selProps(); return p[k] !== undefined ? p[k] : sel && sel.vals[k]; };
+  const curFamily = () => selProps().family || (sel ? sel.role : "body");
+  const famLabel = v => (v === "heading" ? effective("heading") : v === "body" ? effective("body") : (sel && sel.siteName) || "Original font");
+
+  function setProp(k, v) {
+    if (!sel) return;
+    const p = { ...selProps() };
+    if (v === null || v === undefined) delete p[k]; else p[k] = v;
+    if (k === "family") { if (v === "site") p.site = sel.site; else delete p.site; }
+    if (Object.keys(p).length) sel.f.edits.set(sel.path, p); else sel.f.edits.delete(sel.path);
+    postTo(sel.f, { type: "edit", path: sel.path, props: p });
+    renderType(); refreshResetAll();
+  }
+  function resetEdit() {
+    if (!sel) return;
+    sel.f.edits.delete(sel.path);
+    postTo(sel.f, { type: "edit", path: sel.path, props: null });
+    renderType(); refreshResetAll();
+  }
+  function resetAllEdits() {
+    frames.forEach(f => { if (f.edits.size) { f.edits.clear(); postTo(f, { type: "edits", list: [] }); } });
+    renderType(); refreshResetAll();
+  }
+  function refreshResetAll() {
+    const n = frames.reduce((a, f) => a + f.edits.size, 0);
+    const b = $("#tResetAll");
+    b.hidden = n < 1;
+    b.textContent = `Reset all (${n})`;
+    $("#tReset").disabled = !sel || !sel.f.edits.has(sel.path);
+  }
+
+  function stepper(root, cfg) {
+    root.setAttribute("role", "group");
+    root.setAttribute("aria-label", cfg.label);
+    root.innerHTML = `<span class="step-k">${cfg.label}</span><button type="button" class="step-b" tabindex="-1" aria-label="Decrease ${cfg.label.toLowerCase()}">−</button><input class="step-i" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="${cfg.label}${cfg.unit ? ` in ${cfg.unit}` : ""}"><button type="button" class="step-b" tabindex="-1" aria-label="Increase ${cfg.label.toLowerCase()}">+</button>`;
+    const inp = root.querySelector("input");
+    const [dec, inc] = root.querySelectorAll("button");
+    const fmt = v => String(+(+v).toFixed(cfg.digits));
+    const paint = () => { const v = cfg.get(); if (document.activeElement !== inp) inp.value = v === undefined || v === null || !isFinite(v) ? "" : fmt(v); };
+    const commit = v => { if (isFinite(v)) cfg.set(+Math.min(cfg.max, Math.max(cfg.min, v)).toFixed(cfg.digits)); paint(); };
+    const bump = (dir, big) => { const v = +cfg.get(); commit((isFinite(v) ? v : cfg.min) + dir * cfg.step * (big ? 10 : 1)); };
+    dec.addEventListener("click", e => bump(-1, e.shiftKey));
+    inc.addEventListener("click", e => bump(1, e.shiftKey));
+    inp.addEventListener("keydown", e => {
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); bump(e.key === "ArrowUp" ? 1 : -1, e.shiftKey); }
+      else if (e.key === "Enter") { e.preventDefault(); commit(parseFloat(inp.value)); inp.select(); }
+      else if (e.key === "Escape") { inp.value = ""; inp.blur(); }
+    });
+    inp.addEventListener("change", () => commit(parseFloat(inp.value)));
+    inp.addEventListener("blur", paint);
+    return { update: paint };
+  }
+
+  const famDD = dropdown($("#tFamDD"), {
+    label: "Font",
+    options: () => ["heading", "body", "site"].map(v => ({ value: v, label: famLabel(v), sub: v === "site" ? "Original" : v === "heading" ? "Heading" : "Body" })),
+    get: curFamily,
+    set: v => setProp("family", v),
+    display: v => famLabel(v)
+  });
+  const wtDD = dropdown($("#tWeightDD"), {
+    label: "Weight",
+    options: () => {
+      const fam = curFamily();
+      const ws = fam === "site" ? null : weightsOf(effective(fam));
+      return WEIGHT_NAMES.map(w => ({ value: w, label: `${w} ${WEIGHT_LABELS[w]}`, disabled: !!ws && !ws.includes(w), sub: ws && !ws.includes(w) ? "Not in font" : "" }));
+    },
+    get: () => cur("weight") || 400,
+    set: v => setProp("weight", +v),
+    display: v => String(v)
+  });
+  const sizeStep = stepper($("#tSize"), { label: "Size", unit: "pixels", min: 6, max: 400, step: 1, digits: 1, get: () => cur("size"), set: v => setProp("size", v) });
+  const lineStep = stepper($("#tLine"), { label: "Line", unit: "line heights", min: 0.5, max: 4, step: 0.05, digits: 2, get: () => cur("lineHeight"), set: v => setProp("lineHeight", v) });
+  const spaceStep = stepper($("#tSpace"), { label: "Track", unit: "em", min: -0.2, max: 1, step: 0.01, digits: 3, get: () => cur("spacing"), set: v => setProp("spacing", v) });
+  const ALIGNS = [{ v: "left", label: "Align left" }, { v: "center", label: "Align centre" }, { v: "right", label: "Align right" }, { v: "justify", label: "Justify" }];
+  const alignUpdate = radioGroup($("#tAlign"), ALIGNS, () => cur("align") || "left", v => setProp("align", v),
+    it => `<button type="button" role="radio" data-v="${it.v}" aria-label="${it.label}" title="${it.label}"><svg class="ic sm"><use href="#i-al-${it.v}"/></svg></button>`);
+
+  const pressed = (b, on) => b.setAttribute("aria-pressed", String(!!on));
+  $("#tItalic").addEventListener("click", () => setProp("italic", !cur("italic")));
+  $("#tUnder").addEventListener("click", () => setProp("deco", cur("deco") === "underline" ? "none" : "underline"));
+  $("#tStrike").addEventListener("click", () => setProp("deco", cur("deco") === "line-through" ? "none" : "line-through"));
+  CASE_BTNS.forEach(b => b.addEventListener("click", () => setProp("transform", cur("transform") === b.dataset.v ? "none" : b.dataset.v)));
+  $("#tColor").addEventListener("input", e => setProp("color", e.target.value));
+  $("#tReset").addEventListener("click", resetEdit);
+  $("#tResetAll").addEventListener("click", resetAllEdits);
+
+  function renderType() {
+    refreshResetAll();
+    if (!selecting) return;
+    typeBar.classList.toggle("is-empty", !sel);
+    typeTools.inert = !sel;
+    if (!sel) {
+      typeInfo.textContent = "Click any heading or text in the preview to change its font, size, weight and more.";
+      return;
+    }
+    typeInfo.innerHTML = `<span class="type-tag">${esc(sel.tag)}</span><span class="type-text">${esc(sel.text)}</span><span class="type-where">${sel.f.mobile ? "Mobile" : "Website"}</span>`;
+    famDD.update(); wtDD.update(); sizeStep.update(); lineStep.update(); spaceStep.update(); alignUpdate();
+    pressed($("#tItalic"), cur("italic"));
+    pressed($("#tUnder"), cur("deco") === "underline");
+    pressed($("#tStrike"), cur("deco") === "line-through");
+    CASE_BTNS.forEach(b => pressed(b, cur("transform") === b.dataset.v));
+    if (document.activeElement !== $("#tColor")) $("#tColor").value = cur("color") || "#000000";
+  }
+  function setSelecting(on) {
+    on = !!on && isLive() && !!state.url;
+    if (on === selecting) return;
+    selecting = on;
+    if (!on) sel = null;
+    selBtn.setAttribute("aria-pressed", String(on));
+    typeBar.hidden = !on;
+    frames.forEach(f => { if (f.ready) postTo(f, { type: "select", on }); });
+    renderType();
+    layoutStage();
+  }
+  function onSelected(f, d) {
+    if (!selecting) return;
+    if (!d.path || typeof d.path !== "string") { if (sel && sel.f === f) sel = null; renderType(); return; }
+    if (sel && sel.f !== f) postTo(sel.f, { type: "deselect" });
+    const v = d.vals && typeof d.vals === "object" ? d.vals : {};
+    const n = (x, fb) => (isFinite(+x) && x !== null && x !== "" ? +x : fb);
+    sel = {
+      f, path: d.path,
+      tag: String(d.tag || "").slice(0, 20),
+      text: String(d.text || "").slice(0, 80),
+      role: d.role === "heading" ? "heading" : "body",
+      site: String(d.site || "").slice(0, 300),
+      siteName: String(d.siteName || "").slice(0, 60),
+      vals: {
+        size: n(v.size, 16), weight: n(v.weight, 400), italic: v.italic === true,
+        align: ["left", "center", "right", "justify"].includes(v.align) ? v.align : "left",
+        lineHeight: n(v.lineHeight, 1.4), spacing: n(v.spacing, 0),
+        transform: ["none", "uppercase", "lowercase", "capitalize"].includes(v.transform) ? v.transform : "none",
+        deco: ["none", "underline", "line-through"].includes(v.deco) ? v.deco : "none",
+        color: /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : "#000000"
+      }
+    };
+    renderType();
+  }
+  function escapeSelect(f) {
+    if (sel) { postTo(sel.f, { type: "deselect" }); sel = null; renderType(); }
+    else setSelecting(false);
+  }
+  function toggleSelect() {
+    if (!isLive() || !state.url) {
+      if (!isLive()) setTemplate(LIVE);
+      urlInput.focus();
+      toast("Paste a link to a website first, then select its text.", "err", "live");
+      return;
+    }
+    setSelecting(!selecting);
+  }
+  selBtn.addEventListener("click", toggleSelect);
+
   window.addEventListener("message", e => {
     const f = frames.find(x => x.el.contentWindow && x.el.contentWindow === e.source);
     const d = e.data;
     if (!f || !d || d.fontroom !== 1 || !isLive()) return;
-    if (d.type === "ready") { f.ready = true; setMsg(f, ""); sendFonts(f); }
+    if (d.type === "ready") {
+      f.ready = true; setMsg(f, ""); sendFonts(f);
+      if (f.edits.size) postTo(f, { type: "edits", list: [...f.edits] });
+      if (selecting) postTo(f, { type: "select", on: true });
+      refreshResetAll();
+    }
+    else if (d.type === "selected") onSelected(f, d);
+    else if (d.type === "key") { if (d.key === "Escape") escapeSelect(f); }
     else if (d.type === "navigate" && typeof d.url === "string") openUrl(d.url);
     else if (d.type === "error") { setMsg(f, ""); toast(String(d.message || "This page couldn't be loaded.").slice(0, 220), "err", "live"); }
   });
@@ -587,7 +763,7 @@
     if (state.view === "both" && !stacked && siteW < 1040) { logical = 1200; zoom = siteW / 1200; }
     if (live) {
       const frame = $("#siteFrame");
-      const visH = Math.round(Math.min(900, Math.max(480, (window.innerHeight || 900) - 190)));
+      const visH = Math.round(Math.min(900, Math.max(480, (window.innerHeight || 900) - 190 - (typeBar.hidden ? 0 : typeBar.offsetHeight))));
       browser.style.width = ""; browser.style.zoom = "";
       $("#siteLive").style.height = visH + "px";
       frame.style.width = logical ? logical + "px" : "";
@@ -606,6 +782,7 @@
   ro.observe($("#stageWrap"));
   ro.observe($("#screen"));
   ro.observe($("#phoneLive"));
+  ro.observe(typeBar);
   window.addEventListener("resize", layoutStage);
 
   let codeTab = "css";
@@ -871,6 +1048,7 @@
       d: () => $("#themeBtn").click(),
       c: () => $("#codeBtn").click(),
       u: () => $("#fontFile").click(),
+      t: toggleSelect,
       l: () => { if (!isLive()) setTemplate(LIVE); urlInput.focus(); urlInput.select(); },
       h: () => selectSlot("heading"),
       b: () => selectSlot("body"),

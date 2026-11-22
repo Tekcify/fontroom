@@ -211,3 +211,65 @@ test("the font script survives the site removing it", async () => {
   assert.ok(d.querySelector("style[data-fontroom]"), "style is put back");
   w.close();
 });
+
+test("select mode picks text instead of following links and edits stick to that element", async () => {
+  const p = framePage(`<!doctype html><html><head></head><body><main><h1 id="t">Ship <a id="lk" href="pricing">faster</a></h1><p id="para" style="font-size:18px">Body copy</p><div id="empty"><span id="inner">Hello</span></div></main></body></html>`);
+  const { w, d, sent } = p;
+  await new Promise(r => setTimeout(r, 30));
+  const msg = data => w.dispatchEvent(new w.MessageEvent("message", { data: { fontroom: 1, ...data }, source: w }));
+  msg({ type: "fonts", heading: { family: "Fraunces", stack: '"Fraunces", serif' }, body: { family: "Inter", stack: '"Inter", sans-serif' }, weight: 700 });
+  sent.length = 0;
+
+  d.querySelector("#para").click();
+  assert.equal(sent.filter(m => m.type === "selected").length, 0, "nothing is picked until select mode is on");
+
+  msg({ type: "select", on: true });
+  assert.match(d.querySelector("style[data-fontroom-ui]").textContent, /data-fr-sel/);
+  d.querySelector("#lk").click();
+  assert.equal(sent.filter(m => m.type === "navigate").length, 0, "links don't navigate while selecting");
+  const first = sent.find(m => m.type === "selected");
+  assert.equal(first.tag, "a");
+  assert.equal(first.text, "faster");
+  assert.equal(first.role, "heading");
+  assert.ok(d.querySelector("#lk").hasAttribute("data-fr-sel"));
+
+  sent.length = 0;
+  d.querySelector("#para").click();
+  const para = sent.find(m => m.type === "selected");
+  assert.equal(para.tag, "p");
+  assert.equal(para.role, "body");
+  assert.equal(para.vals.size, 18);
+  assert.match(para.path, /^body > main:nth-of-type\(1\) > p:nth-of-type\(1\)$/);
+  assert.ok(!d.querySelector("#lk").hasAttribute("data-fr-sel"), "only one element is selected");
+
+  sent.length = 0;
+  msg({ type: "edit", path: para.path, props: { size: 30, weight: 300, italic: true, align: "center", lineHeight: 1.8, spacing: 0.05, transform: "uppercase", deco: "underline", color: "#12ab34", family: "heading" } });
+  const css = d.querySelector("style[data-fontroom-edits]").textContent;
+  for (const want of [/font-size:30px!important/, /font-weight:300!important/, /font-style:italic!important/, /text-align:center!important/, /line-height:1.8!important/, /letter-spacing:0.05em!important/, /text-transform:uppercase!important/, /text-decoration:underline!important/, /color:#12ab34!important/, /font-family:var\(--fr-h\)!important/]) assert.match(css, want);
+  assert.ok(d.querySelector("#para").hasAttribute("data-fr-e"));
+  assert.ok(!d.querySelector("#t").hasAttribute("data-fr-e"), "other elements are untouched");
+  assert.equal(sent.at(-1).type, "selected", "the panel is told the new values");
+
+  msg({ type: "edit", path: para.path, props: { size: 9999, color: "red;}body{x:y", align: "evil", family: "site", site: 'Georgia, "Times"; color:red' } });
+  const safe = d.querySelector("style[data-fontroom-edits]").textContent;
+  assert.match(safe, /font-size:400px!important/, "sizes are clamped");
+  assert.doesNotMatch(safe, /body\{x:y|text-align:evil|;\s*color:/, "values can't break out of the rule");
+  assert.match(safe, /font-family:Georgia, "Times" color:red!important/);
+
+  msg({ type: "edit", path: para.path, props: null });
+  assert.equal(d.querySelector("style[data-fontroom-edits]").textContent, "");
+  assert.ok(!d.querySelector("#para").hasAttribute("data-fr-e"), "reset removes the marker");
+
+  msg({ type: "edits", list: [[para.path, { size: 22 }], ["body > nope:nth-of-type(9)", { size: 12 }], [5, {}]] });
+  assert.match(d.querySelector("style[data-fontroom-edits]").textContent, /font-size:22px/);
+  assert.equal(d.querySelectorAll("[data-fr-e]").length, 1, "edits for elements that no longer exist are skipped");
+
+  sent.length = 0;
+  d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.deepEqual(sent.filter(m => m.type === "key").map(m => m.key), ["Escape"]);
+  msg({ type: "select", on: false });
+  assert.ok(!d.querySelector("[data-fr-sel]") && !d.querySelector("style[data-fontroom-ui]"), "turning select off leaves no outline behind");
+  d.querySelector("#lk").click();
+  assert.equal(sent.at(-1).type, "navigate", "links work again");
+  w.close();
+});

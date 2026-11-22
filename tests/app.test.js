@@ -420,3 +420,100 @@ test("desktop keeps the sidebar open and the font list scrollable", async () => 
   assert.match(css, /\.list\{[^}]*mask-image:linear-gradient/, "the last visible font fades to show the list scrolls");
   assert.match(fs.readFileSync(path.join(PUBLIC, "app.html"), "utf8"), /viewport-fit=cover/);
 });
+
+test("any website: select text in the preview and restyle it", async () => {
+  const p = openPage("app.html");
+  await p.tick(250);
+  const { $, $$, w, type } = p;
+  const site = $("#siteFrame"), phone = $("#phoneFrame");
+  const sent = { site: [], phone: [] };
+  const spy = () => {
+    site.contentWindow.postMessage = m => sent.site.push(m);
+    phone.contentWindow.postMessage = m => sent.phone.push(m);
+  };
+  const fromFrame = (frame, data) => w.dispatchEvent(new w.MessageEvent("message", { data: { fontroom: 1, ...data }, source: frame.contentWindow }));
+
+  $("#selBtn").click();
+  assert.ok($(".app").classList.contains("is-live"), "Select text with no website sends you to the link box");
+  assert.ok($("#typeBar").hidden);
+  assert.match($("#toasts").textContent, /Paste a link/);
+
+  type($("#urlInput"), "linear.app");
+  $("#urlBar").requestSubmit();
+  spy();
+  fromFrame(site, { type: "ready" });
+  fromFrame(phone, { type: "ready" });
+  $("#selBtn").click();
+  assert.ok(!$("#typeBar").hidden);
+  assert.equal($("#selBtn").getAttribute("aria-pressed"), "true");
+  assert.deepEqual([sent.site.at(-1).type, sent.site.at(-1).on, sent.phone.at(-1).on], ["select", true, true]);
+  assert.ok($("#typeBar").classList.contains("is-empty"));
+  assert.match($("#typeInfo").textContent, /Click any heading/);
+
+  const vals = { size: 40, weight: 700, italic: false, align: "left", lineHeight: 1.1, spacing: 0, transform: "none", deco: "none", color: "#112233" };
+  fromFrame(site, { type: "selected", path: "body > h1:nth-of-type(1)", tag: "h1", text: "Ship faster <b>", role: "heading", site: "Georgia, serif", siteName: "Georgia", vals });
+  assert.ok(!$("#typeBar").classList.contains("is-empty"));
+  assert.match($("#typeInfo").textContent, /Ship faster <b>/, "page text is shown as text, not markup");
+  assert.equal($("#typeInfo b"), null);
+  assert.equal($("#tSize input").value, "40");
+  assert.equal($("#tFamDD .dd-v").textContent, "Fraunces");
+  assert.equal($("#tColor").value, "#112233");
+
+  sent.site.length = 0;
+  $$("#tSize .step-b")[1].click();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.site.at(-1))), { fontroom: 1, type: "edit", path: "body > h1:nth-of-type(1)", props: { size: 41 } });
+  assert.equal($("#tSize input").value, "41");
+  $("#tAlign [data-v=center]").click();
+  $("#tItalic").click();
+  $("#tCase [data-v=uppercase]").click();
+  $("#tUnder").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.site.at(-1).props)), { size: 41, align: "center", italic: true, transform: "uppercase", deco: "underline" });
+  assert.equal($("#tItalic").getAttribute("aria-pressed"), "true");
+  $("#tCase [data-v=uppercase]").click();
+  assert.equal(sent.site.at(-1).props.transform, "none", "pressing an active case again clears it");
+  $("#tFamDD .dd-btn").click();
+  $$("#tFamDD .dd-opt")[2].click();
+  assert.equal(sent.site.at(-1).props.family, "site");
+  assert.equal(sent.site.at(-1).props.site, "Georgia, serif");
+  assert.equal($("#tFamDD .dd-v").textContent, "Georgia");
+  type($("#tSize input"), "5000");
+  $("#tSize input").dispatchEvent(new w.Event("change", { bubbles: true }));
+  assert.equal(sent.site.at(-1).props.size, 400, "sizes are clamped");
+  assert.equal($("#tSize input").value, "400");
+  assert.equal(sent.phone.filter(m => m.type === "edit").length, 0, "edits stay on the frame they were made in");
+
+  assert.ok(!$("#tResetAll").hidden);
+  assert.match($("#tResetAll").textContent, /\(1\)/);
+  fromFrame(site, { type: "ready" });
+  assert.equal(sent.site.at(-2).type, "edits");
+  assert.equal(sent.site.at(-2).list.length, 1, "edits come back after the page reloads");
+  assert.equal(sent.site.at(-1).type, "select");
+
+  $("#tReset").click();
+  assert.equal(sent.site.at(-1).props, null);
+  assert.ok($("#tResetAll").hidden);
+
+  fromFrame(phone, { type: "selected", path: "body > p:nth-of-type(1)", tag: "p", text: "Hi", role: "body", vals });
+  assert.equal(sent.site.at(-1).type, "deselect", "selecting in the other frame drops the first selection");
+  assert.match($("#typeInfo").textContent, /Mobile/);
+  w.dispatchEvent(new w.MessageEvent("message", { data: { fontroom: 1, type: "selected", path: "body > a", tag: "a", text: "Evil", vals }, source: w }));
+  assert.doesNotMatch($("#typeInfo").textContent, /Evil/, "messages from other windows are ignored");
+
+  fromFrame(phone, { type: "key", key: "Escape" });
+  assert.match($("#typeInfo").textContent, /Click any heading/, "Escape clears the selection first");
+  fromFrame(phone, { type: "key", key: "Escape" });
+  assert.ok($("#typeBar").hidden, "then leaves select mode");
+  assert.equal(sent.site.at(-1).on, false);
+
+  $("#selBtn").click();
+  fromFrame(site, { type: "selected", path: "body > h1:nth-of-type(1)", tag: "h1", text: "A", role: "heading", vals });
+  $$("#tSize .step-b")[1].click();
+  assert.ok(!$("#tResetAll").hidden);
+  fromFrame(site, { type: "navigate", url: "https://linear.app/pricing" });
+  assert.match($("#typeInfo").textContent, /Click any heading/, "a new page clears the selection");
+  assert.ok($("#tResetAll").hidden, "and the edits made to the old page");
+  $("#tplDD .dd-btn").click();
+  $$("#tplDD .dd-opt")[1].click();
+  assert.ok($("#typeBar").hidden, "leaving the live site closes the text tools");
+  assert.deepEqual(p.errors, []);
+});
