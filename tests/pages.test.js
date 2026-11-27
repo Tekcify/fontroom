@@ -372,7 +372,7 @@ test("nav star button shows the real GitHub star count and refreshes it on every
   assert.equal(offline.$("#ghStarsN").textContent, "6", "a failed request keeps the last real count");
   offline.w.close();
 
-  assert.match(read("css/home.css"), /\.gh-star-count\{[^}]*font-weight:700/);
+  assert.match(read("css/home.css"), /\.gh-star-count\{[^}]*font:600/);
 
   const big = openPage("index.html", { stars: 15400 });
   await big.tick(50);

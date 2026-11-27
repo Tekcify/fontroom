@@ -30,9 +30,25 @@
   if (ghStars) {
     const KEY = "fontroom.stars";
     const fmt = n => n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, "")}k`;
+    const out = $("ghStarsN");
+    const calm = !window.matchMedia || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let shown = 0, raf = 0;
     const show = n => {
-      $("ghStarsN").textContent = fmt(n);
+      cancelAnimationFrame(raf);
+      const from = shown, was = ghStars.hidden;
+      shown = n;
       ghStars.hidden = false;
+      if (calm || from === n) out.textContent = fmt(n);
+      else {
+        if (was) { ghStars.classList.remove("pop"); void ghStars.offsetWidth; ghStars.classList.add("pop"); }
+        const t0 = performance.now(), dur = 700;
+        const step = t => {
+          const k = Math.min(1, (t - t0) / dur);
+          out.textContent = fmt(Math.round(from + (n - from) * (1 - Math.pow(1 - k, 3))));
+          if (k < 1) raf = requestAnimationFrame(step);
+        };
+        raf = requestAnimationFrame(step);
+      }
       $("ghStar").setAttribute("aria-label", `Star Fontroom on GitHub, ${n} ${n === 1 ? "star" : "stars"}`);
     };
     let saved = null;
