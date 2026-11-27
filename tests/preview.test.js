@@ -224,7 +224,8 @@ test("select mode picks text instead of following links and edits stick to that 
   assert.equal(sent.filter(m => m.type === "selected").length, 0, "nothing is picked until select mode is on");
 
   msg({ type: "select", on: true });
-  assert.match(d.querySelector("style[data-fontroom-ui]").textContent, /data-fr-sel/);
+  assert.match(d.querySelector("style[data-fontroom-ui]").textContent, /data-fr-hover/);
+  assert.match(d.querySelector("style[data-fontroom-pick]").textContent, /data-fr-sel/);
   d.querySelector("#lk").click();
   assert.equal(sent.filter(m => m.type === "navigate").length, 0, "links don't navigate while selecting");
   const first = sent.find(m => m.type === "selected");
@@ -267,8 +268,50 @@ test("select mode picks text instead of following links and edits stick to that 
   sent.length = 0;
   d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   assert.deepEqual(sent.filter(m => m.type === "key").map(m => m.key), ["Escape"]);
+  msg({ type: "edits", list: [] });
+  msg({ type: "select", on: true });
+  const text = d.querySelector("#para").firstChild;
+  const range = d.createRange();
+  range.setStart(text, 0); range.setEnd(text, 4);
+  w.getSelection().removeAllRanges(); w.getSelection().addRange(range);
+  sent.length = 0;
+  d.querySelector("#para").click();
+  const words = sent.find(m => m.type === "selected");
+  assert.equal(words.tag, "text");
+  assert.equal(words.text, "Body");
+  assert.equal(words.path, `${para.path}@0-4`);
+  assert.equal(d.querySelector("fr-mark"), null, "the page is untouched until a style is picked");
+  msg({ type: "edit", path: words.path, props: { weight: 800, bg: "#ffe066" } });
+  const mark = d.querySelector("fr-mark");
+  assert.equal(mark.textContent, "Body");
+  assert.ok(mark.hasAttribute("data-fr-e"));
+  assert.match(d.querySelector("style[data-fontroom-edits]").textContent, /font-weight:800!important;background-color:#ffe066!important/);
+  assert.equal(d.querySelector("#para").textContent, "Body copy");
+  msg({ type: "edit", path: words.path, props: null });
+  assert.equal(d.querySelector("fr-mark"), null);
+  assert.equal(d.querySelector("#para").childNodes.length, 1);
+  msg({ type: "edits", list: [[words.path, { italic: true }]] });
+  assert.equal(d.querySelector("fr-mark").textContent, "Body", "highlighted words are found again after a reload");
+
   msg({ type: "select", on: false });
   assert.ok(!d.querySelector("[data-fr-sel]") && !d.querySelector("style[data-fontroom-ui]"), "turning select off leaves no outline behind");
+
+  msg({ type: "edits", list: [] });
+  const pause = () => new Promise(r => setTimeout(r, 300));
+  const pickWords = (from, to) => {
+    const r = d.createRange();
+    r.setStart(d.querySelector("#para").firstChild, from); r.setEnd(d.querySelector("#para").firstChild, to);
+    w.getSelection().removeAllRanges(); w.getSelection().addRange(r);
+    d.dispatchEvent(new w.Event("selectionchange"));
+  };
+  sent.length = 0;
+  pickWords(5, 9);
+  await pause();
+  assert.equal(sent.find(m => m.type === "selected").text, "copy", "words can be highlighted without select mode");
+  sent.length = 0;
+  pickWords(0, 0);
+  await pause();
+  assert.equal(sent.find(m => m.type === "selected").path, "", "clicking away drops the highlight");
   d.querySelector("#lk").click();
   assert.equal(sent.at(-1).type, "navigate", "links work again");
   w.close();

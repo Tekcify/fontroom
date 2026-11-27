@@ -30,7 +30,7 @@ function fakeGoogleFetch(log, stars) {
   };
 }
 
-function openPage(rel, { hash = "", fetchLog = [], storage, media, visible = false, stars } = {}) {
+function openPage(rel, { hash = "", fetchLog = [], storage, media, visible = false, stars, tour = false } = {}) {
   const html = inlineScripts(read(rel));
   const errors = [];
   const dom = new JSDOM(html, {
@@ -49,6 +49,7 @@ function openPage(rel, { hash = "", fetchLog = [], storage, media, visible = fal
       w.navigator.clipboard = { writeText: async () => {} };
       w.FontFace = class { constructor(family, data, desc) { this.family = family; this.desc = desc; } load() { return Promise.resolve(this); } };
       Object.defineProperty(w.document, "fonts", { value: { add() {}, delete() {} } });
+      if (!tour) w.localStorage.setItem("fontroom:tour", "done");
       if (storage) for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, v);
       w.addEventListener("error", e => errors.push(e.message));
     }

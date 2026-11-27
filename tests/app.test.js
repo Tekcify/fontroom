@@ -433,9 +433,11 @@ test("any website: select text in the preview and restyle it", async () => {
   };
   const fromFrame = (frame, data) => w.dispatchEvent(new w.MessageEvent("message", { data: { fontroom: 1, ...data }, source: frame.contentWindow }));
 
-  $("#selBtn").click();
-  assert.ok($(".app").classList.contains("is-live"), "Select text with no website sends you to the link box");
-  assert.ok($("#typeBar").hidden);
+  p.key(p.d.body, "l");
+  $("#urlInput").blur();
+  p.key(p.d.body, "t");
+  assert.ok($(".app").classList.contains("is-live"));
+  assert.ok($("#typeBar").hidden, "there is no text to select before a website is loaded");
   assert.match($("#toasts").textContent, /Paste a link/);
 
   type($("#urlInput"), "linear.app");
@@ -443,9 +445,19 @@ test("any website: select text in the preview and restyle it", async () => {
   spy();
   fromFrame(site, { type: "ready" });
   fromFrame(phone, { type: "ready" });
-  $("#selBtn").click();
+  const range = { path: "body > p:nth-of-type(1)@0-4", tag: "text", text: "Body", role: "body", vals: { size: 16, weight: 400 } };
+  fromFrame(site, { type: "selected", ...range, path: "body > p:nth-of-type(1)" });
+  assert.ok($("#typeBar").hidden, "clicks don't pick whole elements without select mode");
+  fromFrame(site, { type: "selected", ...range });
+  assert.ok(!$("#typeBar").hidden, "highlighting words on a website opens the tools");
+  fromFrame(site, { type: "selected", path: "" });
+  assert.ok($("#typeBar").hidden);
+  fromFrame(site, { type: "selected", ...range });
+  fromFrame(site, { type: "key", key: "Escape" });
+  assert.ok($("#typeBar").hidden);
+  assert.equal(sent.site.at(-1).type, "deselect");
+  p.key(p.d.body, "t");
   assert.ok(!$("#typeBar").hidden);
-  assert.equal($("#selBtn").getAttribute("aria-pressed"), "true");
   assert.deepEqual([sent.site.at(-1).type, sent.site.at(-1).on, sent.phone.at(-1).on], ["select", true, true]);
   assert.ok($("#typeBar").classList.contains("is-empty"));
   assert.match($("#typeInfo").textContent, /Click any heading/);
@@ -453,8 +465,7 @@ test("any website: select text in the preview and restyle it", async () => {
   const vals = { size: 40, weight: 700, italic: false, align: "left", lineHeight: 1.1, spacing: 0, transform: "none", deco: "none", color: "#112233" };
   fromFrame(site, { type: "selected", path: "body > h1:nth-of-type(1)", tag: "h1", text: "Ship faster <b>", role: "heading", site: "Georgia, serif", siteName: "Georgia", vals });
   assert.ok(!$("#typeBar").classList.contains("is-empty"));
-  assert.match($("#typeInfo").textContent, /Ship faster <b>/, "page text is shown as text, not markup");
-  assert.equal($("#typeInfo b"), null);
+  assert.ok($("#typeInfo").hidden, "only the tools show once text is picked");
   assert.equal($("#tSize input").value, "40");
   assert.equal($("#tFamDD .dd-v").textContent, "Fraunces");
   assert.equal($("#tColor").value, "#112233");
@@ -495,9 +506,9 @@ test("any website: select text in the preview and restyle it", async () => {
 
   fromFrame(phone, { type: "selected", path: "body > p:nth-of-type(1)", tag: "p", text: "Hi", role: "body", vals });
   assert.equal(sent.site.at(-1).type, "deselect", "selecting in the other frame drops the first selection");
-  assert.match($("#typeInfo").textContent, /Mobile/);
-  w.dispatchEvent(new w.MessageEvent("message", { data: { fontroom: 1, type: "selected", path: "body > a", tag: "a", text: "Evil", vals }, source: w }));
-  assert.doesNotMatch($("#typeInfo").textContent, /Evil/, "messages from other windows are ignored");
+  assert.ok($("#typeInfo").hidden);
+  w.dispatchEvent(new w.MessageEvent("message", { data: { fontroom: 1, type: "selected", path: "body > a", tag: "a", text: "Evil", vals: { ...vals, size: 99 } }, source: w }));
+  assert.equal($("#tSize input").value, "40", "messages from other windows are ignored");
 
   fromFrame(phone, { type: "key", key: "Escape" });
   assert.match($("#typeInfo").textContent, /Click any heading/, "Escape clears the selection first");
@@ -505,7 +516,7 @@ test("any website: select text in the preview and restyle it", async () => {
   assert.ok($("#typeBar").hidden, "then leaves select mode");
   assert.equal(sent.site.at(-1).on, false);
 
-  $("#selBtn").click();
+  p.key(p.d.body, "t");
   fromFrame(site, { type: "selected", path: "body > h1:nth-of-type(1)", tag: "h1", text: "A", role: "heading", vals });
   $$("#tSize .step-b")[1].click();
   assert.ok(!$("#tResetAll").hidden);
@@ -515,5 +526,122 @@ test("any website: select text in the preview and restyle it", async () => {
   $("#tplDD .dd-btn").click();
   $$("#tplDD .dd-opt")[1].click();
   assert.ok($("#typeBar").hidden, "leaving the live site closes the text tools");
+  assert.deepEqual(p.errors, []);
+});
+
+test("first visit: a three step tour starts at the link box and stays dismissed", async () => {
+  const p = openPage("app.html", { tour: true });
+  const { $, d, key, w, tick } = p;
+  await tick(600);
+  const open = () => $("#tour").hasAttribute("open");
+  assert.ok(open());
+  assert.equal($("#tourCount").textContent, "Step 1 of 3");
+  assert.match($("#tourTitle").textContent, /Paste your website link/);
+  assert.ok($("#tourBack").hidden);
+  assert.equal(d.activeElement, $("#tourNext"));
+  key(d.body, "x");
+  assert.equal($(".slot[data-slot=heading] .slot-name").textContent, "Fraunces", "shortcuts pause during the tour");
+  $("#tourNext").click();
+  assert.match($("#tourTitle").textContent, /Pick your fonts/);
+  assert.ok(!$("#tourBack").hidden);
+  key($("#tourNext"), "ArrowRight");
+  assert.equal($("#tourCount").textContent, "Step 3 of 3");
+  assert.ok($("#tourSkip").hidden);
+  $("#tourBack").click();
+  assert.equal($("#tourCount").textContent, "Step 2 of 3");
+  $("#tourNext").click();
+  assert.equal($("#tourNext").textContent, "Paste my link");
+  assert.equal(w.localStorage.getItem("fontroom:tour"), null);
+  $("#tourNext").click();
+  assert.ok(!open());
+  assert.equal(d.activeElement, $("#urlInput"));
+  assert.equal(w.localStorage.getItem("fontroom:tour"), "done");
+  $("#keysBtn").click();
+  $("#tourReplay").click();
+  assert.ok(open() && !$("#keys").hasAttribute("open"));
+  assert.equal($("#tourCount").textContent, "Step 1 of 3");
+  assert.deepEqual(p.errors, []);
+});
+
+test("the tour can be skipped, and returning visitors don't see it", async () => {
+  for (const dismiss of [p => p.$("#tourSkip").click(), p => p.key(p.$("#tourNext"), "Escape")]) {
+    const p = openPage("app.html", { tour: true });
+    await p.tick(600);
+    dismiss(p);
+    assert.ok(!p.$("#tour").hasAttribute("open"));
+    assert.equal(p.w.localStorage.getItem("fontroom:tour"), "done");
+    assert.deepEqual(p.errors, []);
+  }
+  const back = openPage("app.html");
+  await back.tick(600);
+  assert.ok(!back.$("#tour").hasAttribute("open"));
+});
+
+test("sample preview: highlight words and change their weight, size and highlight", async () => {
+  const p = openPage("app.html");
+  await p.tick(250);
+  const { $, $$, d, w, key } = p;
+  const h1 = $("#site .m-h1");
+  const original = h1.textContent;
+  const highlight = async (node, from, to) => {
+    const r = d.createRange();
+    r.setStart(node, from); r.setEnd(node, to);
+    const s = w.getSelection();
+    s.removeAllRanges(); s.addRange(r);
+    d.dispatchEvent(new w.Event("selectionchange"));
+    await p.tick(200);
+  };
+
+  assert.ok($("#typeBar").hidden);
+  await highlight(h1.firstChild, 6, 16);
+  assert.ok(!$("#typeBar").hidden, "highlighting opens the text tools");
+  assert.ok($("#typeInfo").hidden);
+  assert.equal($("#site fr-mark"), null, "nothing changes until a style is picked");
+  assert.equal($("#tAlign").hidden, true);
+
+  $("#tWeightDD .dd-btn").click();
+  $$("#tWeightDD .dd-opt").find(o => o.textContent.startsWith("300")).click();
+  const mark = $("#site fr-mark");
+  assert.equal(mark.textContent, "management");
+  assert.equal(mark.style.getPropertyValue("font-weight"), "300");
+  $("#tMark").click();
+  assert.ok(mark.style.getPropertyValue("background-color"));
+  assert.equal($("#tMark").getAttribute("aria-pressed"), "true");
+  $$("#tSize .step-b")[1].click();
+  assert.match(mark.style.getPropertyValue("font-size"), /px$/);
+  assert.equal($$("#site fr-mark").length, 1);
+  assert.equal(h1.textContent, original);
+
+  $("#tReset").click();
+  assert.equal($("#site fr-mark"), null);
+  assert.equal(h1.textContent, original);
+  assert.equal(h1.childNodes.length, 1);
+
+  $("#tItalic").click();
+  assert.equal($("#site fr-mark").style.getPropertyValue("font-style"), "italic", "the same words can be styled again after a reset");
+  $("#tResetAll").click();
+  assert.equal($("#site fr-mark"), null);
+
+  await highlight(h1.firstChild, 0, 0);
+  assert.ok($("#typeBar").hidden, "clicking away closes the tools");
+
+  p.key(p.d.body, "t");
+  assert.ok(!$("#typeBar").hidden);
+  assert.ok(!$(".app").classList.contains("is-live"), "selecting stays on the sample");
+  w.getSelection().removeAllRanges();
+  const lede = $("#screen p");
+  lede.click();
+  assert.ok($("#typeInfo").hidden);
+  assert.equal($("#tAlign").hidden, false);
+  $("#tAlign [data-v=center]").click();
+  assert.equal(lede.style.getPropertyValue("text-align"), "center");
+  assert.ok(lede.hasAttribute("data-fr-sel"));
+
+  key(d.body, "Escape");
+  assert.ok(!$("#typeBar").hidden);
+  assert.equal($("#screen [data-fr-sel]"), null);
+  key(d.body, "Escape");
+  assert.ok($("#typeBar").hidden);
+  assert.equal(lede.style.getPropertyValue("text-align"), "center", "styles stay after closing");
   assert.deepEqual(p.errors, []);
 });

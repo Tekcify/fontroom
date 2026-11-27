@@ -153,7 +153,7 @@
     }
     stage.dataset.theme = state.theme;
     sendFontsAll();
-    if (selecting) renderType();
+    if (!$("#typeBar").hidden) renderType();
   }
 
   function onAccent(hex) {
@@ -458,6 +458,10 @@
     { el: $("#siteFrame"), msg: $("#siteMsg"), mobile: false, ready: false, sent: new Set(), edits: new Map() },
     { el: $("#phoneFrame"), msg: $("#phoneMsg"), mobile: true, ready: false, sent: new Set(), edits: new Map() }
   ];
+  const mockFrames = [
+    { root: $("#site"), mock: true, mobile: false, edits: new Map() },
+    { root: $("#screen"), mock: true, mobile: true, edits: new Map() }
+  ];
   const liveBack = [];
   const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return String(u); } };
 
@@ -530,7 +534,7 @@
     if (src && src !== "about:blank") setMsg(f, "");
   }));
 
-  const selBtn = $("#selBtn"), typeBar = $("#typeBar"), typeTools = $("#typeTools"), typeInfo = $("#typeInfo");
+  const typeBar = $("#typeBar"), typeTools = $("#typeTools"), typeInfo = $("#typeInfo");
   const CASE_BTNS = [...document.querySelectorAll("#tCase button")];
   const WEIGHT_NAMES = ALL_WEIGHTS;
   let selecting = false;
@@ -550,21 +554,23 @@
     if (v === null || v === undefined) delete p[k]; else p[k] = v;
     if (k === "family") { if (v === "site") p.site = sel.site; else delete p.site; }
     if (Object.keys(p).length) sel.f.edits.set(sel.path, p); else sel.f.edits.delete(sel.path);
-    postTo(sel.f, { type: "edit", path: sel.path, props: p });
+    pushEdit(sel.f, sel.path, p);
     renderType(); refreshResetAll();
   }
   function resetEdit() {
     if (!sel) return;
     sel.f.edits.delete(sel.path);
-    postTo(sel.f, { type: "edit", path: sel.path, props: null });
+    pushEdit(sel.f, sel.path, null);
     renderType(); refreshResetAll();
   }
   function resetAllEdits() {
     frames.forEach(f => { if (f.edits.size) { f.edits.clear(); postTo(f, { type: "edits", list: [] }); } });
+    mockFrames.forEach(f => { [...f.edits.keys()].forEach(key => paintMock(key, null)); f.edits.clear(); });
+    markSel();
     renderType(); refreshResetAll();
   }
   function refreshResetAll() {
-    const n = frames.reduce((a, f) => a + f.edits.size, 0);
+    const n = frames.concat(mockFrames).reduce((a, f) => a + f.edits.size, 0);
     const b = $("#tResetAll");
     b.hidden = n < 1;
     b.textContent = `Reset all (${n})`;
@@ -595,7 +601,7 @@
 
   const famDD = dropdown($("#tFamDD"), {
     label: "Font",
-    options: () => ["heading", "body", "site"].map(v => ({ value: v, label: famLabel(v), sub: v === "site" ? "Original" : v === "heading" ? "Heading" : "Body" })),
+    options: () => (sel && sel.f.mock ? ["heading", "body"] : ["heading", "body", "site"]).map(v => ({ value: v, label: famLabel(v), sub: v === "site" ? "Original" : v === "heading" ? "Heading" : "Body" })),
     get: curFamily,
     set: v => setProp("family", v),
     display: v => famLabel(v)
@@ -624,75 +630,227 @@
   $("#tStrike").addEventListener("click", () => setProp("deco", cur("deco") === "line-through" ? "none" : "line-through"));
   CASE_BTNS.forEach(b => b.addEventListener("click", () => setProp("transform", cur("transform") === b.dataset.v ? "none" : b.dataset.v)));
   $("#tColor").addEventListener("input", e => setProp("color", e.target.value));
+  $("#tMark").addEventListener("click", () => setProp("bg", cur("bg") ? null : $("#tMarkColor").value));
+  $("#tMarkColor").addEventListener("input", e => setProp("bg", e.target.value));
   $("#tReset").addEventListener("click", resetEdit);
   $("#tResetAll").addEventListener("click", resetAllEdits);
 
+  function syncTypeBar() {
+    const open = selecting || !!sel;
+    if (typeBar.hidden !== open) return;
+    const before = typeBar.offsetHeight;
+    typeBar.hidden = !open;
+    if (!isLive()) $("#stageWrap").scrollTop += typeBar.offsetHeight - before;
+    layoutStage();
+  }
   function renderType() {
+    syncTypeBar();
     refreshResetAll();
-    if (!selecting) return;
+    if (typeBar.hidden) return;
     typeBar.classList.toggle("is-empty", !sel);
     typeTools.inert = !sel;
-    if (!sel) {
-      typeInfo.textContent = "Click any heading or text in the preview to change its font, size, weight and more.";
-      return;
-    }
-    typeInfo.innerHTML = `<span class="type-tag">${esc(sel.tag)}</span><span class="type-text">${esc(sel.text)}</span><span class="type-where">${sel.f.mobile ? "Mobile" : "Website"}</span>`;
+    $("#tLine").hidden = $("#tAlign").hidden = !!(sel && sel.range);
+    typeInfo.hidden = !!sel;
+    typeInfo.textContent = sel ? "" : "Click any heading or text, or highlight a few words, to change font, weight, size and more.";
+    if (!sel) return;
     famDD.update(); wtDD.update(); sizeStep.update(); lineStep.update(); spaceStep.update(); alignUpdate();
     pressed($("#tItalic"), cur("italic"));
     pressed($("#tUnder"), cur("deco") === "underline");
     pressed($("#tStrike"), cur("deco") === "line-through");
     CASE_BTNS.forEach(b => pressed(b, cur("transform") === b.dataset.v));
+    pressed($("#tMark"), cur("bg"));
+    if (cur("bg") && document.activeElement !== $("#tMarkColor")) $("#tMarkColor").value = cur("bg");
     if (document.activeElement !== $("#tColor")) $("#tColor").value = cur("color") || "#000000";
   }
   function setSelecting(on) {
-    on = !!on && isLive() && !!state.url;
-    if (on === selecting) return;
+    on = !!on && (!isLive() || !!state.url);
+    if (on === selecting) {
+      if (!on && sel) {
+        if (!sel.f.mock) postTo(sel.f, { type: "deselect" });
+        clearPicked();
+      }
+      return;
+    }
     selecting = on;
     if (!on) sel = null;
-    selBtn.setAttribute("aria-pressed", String(on));
-    typeBar.hidden = !on;
+    stage.classList.toggle("is-picking", on);
     frames.forEach(f => { if (f.ready) postTo(f, { type: "select", on }); });
+    markSel();
     renderType();
     layoutStage();
   }
+  function clearPicked() {
+    sel = null;
+    markSel();
+    renderType();
+  }
+  function readVals(v) {
+    const n = (x, fb) => (isFinite(+x) && x !== null && x !== "" ? +x : fb);
+    return {
+      size: n(v.size, 16), weight: n(v.weight, 400), italic: v.italic === true,
+      align: ["left", "center", "right", "justify"].includes(v.align) ? v.align : "left",
+      lineHeight: n(v.lineHeight, 1.4), spacing: n(v.spacing, 0),
+      transform: ["none", "uppercase", "lowercase", "capitalize"].includes(v.transform) ? v.transform : "none",
+      deco: ["none", "underline", "line-through"].includes(v.deco) ? v.deco : "none",
+      color: /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : "#000000"
+    };
+  }
+  function computedVals(el) {
+    const cs = getComputedStyle(el);
+    const size = parseFloat(cs.fontSize) || 16;
+    const lh = parseFloat(cs.lineHeight);
+    const ls = parseFloat(cs.letterSpacing);
+    const rgb = String(cs.color).match(/[\d.]+/g);
+    const line = cs.textDecorationLine || cs.textDecoration || "";
+    return readVals({
+      size: Math.round(size * 10) / 10,
+      weight: Math.round((parseInt(cs.fontWeight, 10) || 400) / 100) * 100,
+      italic: cs.fontStyle === "italic",
+      align: cs.textAlign === "start" ? "left" : cs.textAlign === "end" ? "right" : cs.textAlign,
+      lineHeight: isFinite(lh) ? Math.round((lh > 4 ? lh / size : lh) * 100) / 100 : 1.2,
+      spacing: isFinite(ls) ? Math.round((ls / size) * 1000) / 1000 : 0,
+      transform: cs.textTransform,
+      deco: /underline/.test(line) ? "underline" : /line-through/.test(line) ? "line-through" : "none",
+      color: rgb && rgb.length >= 3 ? "#" + rgb.slice(0, 3).map(c => Math.round(+c).toString(16).padStart(2, "0")).join("") : ""
+    });
+  }
+  const MOCK_CSS = {
+    size: ["font-size", v => `${v}px`], weight: ["font-weight", String], italic: ["font-style", v => (v ? "italic" : "normal")],
+    align: ["text-align", String], lineHeight: ["line-height", String], spacing: ["letter-spacing", v => `${v}em`],
+    transform: ["text-transform", String], deco: ["text-decoration", String], color: ["color", String],
+    bg: ["background-color", String], family: ["font-family", v => (v === "heading" ? "var(--fh)" : "var(--fb)")]
+  };
+  function textNodes(root) {
+    const walker = document.createTreeWalker(root, 4);
+    const out = [];
+    while (walker.nextNode()) out.push(walker.currentNode);
+    return out;
+  }
+  function wrapMarks(key) {
+    let pos = 0;
+    const out = [];
+    textNodes(key.base).forEach(node => {
+      const len = node.nodeValue.length, from = Math.max(key.s - pos, 0), to = Math.min(key.e - pos, len);
+      pos += len;
+      if (to <= from || !node.nodeValue.slice(from, to).trim() || node.parentNode.closest("svg")) return;
+      if (to < len) node.splitText(to);
+      const part = from > 0 ? node.splitText(from) : node;
+      const m = document.createElement("fr-mark");
+      part.parentNode.insertBefore(m, part);
+      m.appendChild(part);
+      m.frKey = key;
+      out.push(m);
+    });
+    return out;
+  }
+  function unwrap(el) {
+    const parent = el.parentNode;
+    if (!parent) return;
+    while (el.firstChild) parent.insertBefore(el.firstChild, el);
+    parent.removeChild(el);
+    parent.normalize();
+  }
+  function paintMock(key, props) {
+    const whole = !!key.nodeType;
+    if (!whole && props && !key.els) {
+      key.els = wrapMarks(key);
+      const s = window.getSelection && window.getSelection();
+      if (s) s.removeAllRanges();
+    }
+    const els = whole ? [key] : key.els || [];
+    els.forEach(el => Object.keys(MOCK_CSS).forEach(k => {
+      const [name, format] = MOCK_CSS[k];
+      if (props && props[k] !== undefined) el.style.setProperty(name, format(props[k]), "important");
+      else el.style.removeProperty(name);
+    }));
+    if (!whole && !props) { els.forEach(unwrap); key.els = null; }
+  }
+  function pushEdit(f, path, props) {
+    if (!f.mock) { postTo(f, { type: "edit", path, props }); return; }
+    paintMock(path, props && Object.keys(props).length ? props : null);
+    markSel();
+  }
+  function markSel() {
+    stage.querySelectorAll(".mock [data-fr-sel]").forEach(el => el.removeAttribute("data-fr-sel"));
+    if (!sel || !sel.f.mock) return;
+    (sel.path.nodeType ? [sel.path] : sel.path.els || []).forEach(el => el.setAttribute("data-fr-sel", ""));
+  }
+  const mockOf = node => mockFrames.find(f => !f.root.hidden && f.root.contains(node));
+  const hasOwnText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim());
+  function pickMock(f, key, el, tag, text) {
+    sel = { f, path: key, range: !key.nodeType, tag, text: text.replace(/\s+/g, " ").trim().slice(0, 80), role: el.closest(".h") ? "heading" : "body", vals: computedVals(el) };
+    markSel();
+    renderType();
+  }
+  function readHighlight() {
+    if (isLive()) return;
+    const s = window.getSelection && window.getSelection();
+    if (!s || !s.rangeCount) return;
+    const r = s.getRangeAt(0);
+    const f = mockOf(r.startContainer);
+    if (!f || !f.root.contains(r.endContainer)) return;
+    if (r.collapsed || !r.toString().trim()) {
+      if (!selecting && sel && sel.f.mock) clearPicked();
+      return;
+    }
+    let base = r.commonAncestorContainer;
+    if (base.nodeType !== 1) base = base.parentNode;
+    while (base.tagName === "FR-MARK") base = base.parentNode;
+    const offset = (node, at) => { const x = document.createRange(); x.selectNodeContents(base); x.setEnd(node, at); return x.toString().length; };
+    const from = offset(r.startContainer, r.startOffset), to = offset(r.endContainer, r.endOffset);
+    const same = k => !k.nodeType && k.base === base && k.s === from && k.e === to;
+    if (sel && sel.f === f && same(sel.path)) return;
+    const key = [...f.edits.keys()].find(same) || { base, s: from, e: to, els: null };
+    let seen = 0;
+    const first = textNodes(base).find(n => (seen += n.nodeValue.length) > from);
+    pickMock(f, key, (key.els && key.els[0]) || (first ? first.parentNode : base), "text", r.toString());
+  }
+  let holding = false, highlightTimer = 0;
+  const queueHighlight = () => { clearTimeout(highlightTimer); highlightTimer = setTimeout(() => { if (!holding) readHighlight(); }, 120); };
+  stage.addEventListener("pointerdown", () => { holding = true; });
+  ["pointerup", "pointercancel"].forEach(name => window.addEventListener(name, () => { if (holding) { holding = false; queueHighlight(); } }));
+  document.addEventListener("selectionchange", queueHighlight);
+  stage.addEventListener("click", e => {
+    if (!selecting || isLive()) return;
+    const f = mockOf(e.target);
+    if (!f) return;
+    const s = window.getSelection && window.getSelection();
+    if (s && !s.isCollapsed && s.toString().trim()) return;
+    let el = e.target.closest("svg") ? e.target.closest("svg").parentNode : e.target;
+    while (el !== f.root && !hasOwnText(el)) el = el.parentNode;
+    if (el === f.root) return;
+    e.preventDefault();
+    if (el.tagName === "FR-MARK" && el.frKey) pickMock(f, el.frKey, el, "text", el.textContent);
+    else pickMock(f, el, el, el.tagName.toLowerCase(), el.textContent);
+  });
   function onSelected(f, d) {
-    if (!selecting) return;
+    if (!selecting && d.path && !String(d.path).includes("@")) return;
     if (!d.path || typeof d.path !== "string") { if (sel && sel.f === f) sel = null; renderType(); return; }
     if (sel && sel.f !== f) postTo(sel.f, { type: "deselect" });
-    const v = d.vals && typeof d.vals === "object" ? d.vals : {};
-    const n = (x, fb) => (isFinite(+x) && x !== null && x !== "" ? +x : fb);
     sel = {
-      f, path: d.path,
+      f, path: d.path, range: d.path.includes("@"),
       tag: String(d.tag || "").slice(0, 20),
       text: String(d.text || "").slice(0, 80),
       role: d.role === "heading" ? "heading" : "body",
       site: String(d.site || "").slice(0, 300),
       siteName: String(d.siteName || "").slice(0, 60),
-      vals: {
-        size: n(v.size, 16), weight: n(v.weight, 400), italic: v.italic === true,
-        align: ["left", "center", "right", "justify"].includes(v.align) ? v.align : "left",
-        lineHeight: n(v.lineHeight, 1.4), spacing: n(v.spacing, 0),
-        transform: ["none", "uppercase", "lowercase", "capitalize"].includes(v.transform) ? v.transform : "none",
-        deco: ["none", "underline", "line-through"].includes(v.deco) ? v.deco : "none",
-        color: /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : "#000000"
-      }
+      vals: readVals(d.vals && typeof d.vals === "object" ? d.vals : {})
     };
     renderType();
   }
-  function escapeSelect(f) {
-    if (sel) { postTo(sel.f, { type: "deselect" }); sel = null; renderType(); }
-    else setSelecting(false);
+  function escapeSelect() {
+    if (!sel) { setSelecting(false); return; }
+    if (!sel.f.mock) postTo(sel.f, { type: "deselect" });
+    clearPicked();
   }
   function toggleSelect() {
-    if (!isLive() || !state.url) {
-      if (!isLive()) setTemplate(LIVE);
+    if (isLive() && !state.url) {
       urlInput.focus();
       toast("Paste a link to a website first, then select its text.", "err", "live");
       return;
     }
     setSelecting(!selecting);
   }
-  selBtn.addEventListener("click", toggleSelect);
 
   window.addEventListener("message", e => {
     const f = frames.find(x => x.el.contentWindow && x.el.contentWindow === e.source);
@@ -705,7 +863,7 @@
       refreshResetAll();
     }
     else if (d.type === "selected") onSelected(f, d);
-    else if (d.type === "key") { if (d.key === "Escape") escapeSelect(f); }
+    else if (d.type === "key") { if (d.key === "Escape") escapeSelect(); }
     else if (d.type === "navigate" && typeof d.url === "string") openUrl(d.url);
     else if (d.type === "error") { setMsg(f, ""); toast(String(d.message || "This page couldn't be loaded.").slice(0, 220), "err", "live"); }
   });
@@ -726,6 +884,8 @@
 
   function renderMocks() {
     const live = isLive();
+    setSelecting(false);
+    mockFrames.forEach(f => f.edits.clear());
     $(".app").classList.toggle("is-live", live);
     $("#urlBar").classList.toggle("is-sample", !live);
     $("#urlTag").hidden = live;
@@ -1007,6 +1167,75 @@
   $("#keysClose").addEventListener("click", () => { closeKeys(); $("#keysBtn").focus(); });
   keys.addEventListener("click", e => { if (e.target === keys) closeKeys(); });
 
+  const TOUR_KEY = "fontroom:tour";
+  const TOUR = [
+    { target: "#urlBar", title: "Paste your website link", text: "Paste any address and press Preview to see fonts on your own site. No link yet? Try the sample, and highlight any words to restyle them." },
+    { target: ".side", title: "Pick your fonts", text: "Choose Headings or Body text, then pick any font. It shows on the preview straight away." },
+    { target: "#codeBtn", title: "Take the code with you", text: "Get code gives you this pairing for CSS, Tailwind, Next.js, Flutter or Expo." }
+  ];
+  const tour = $("#tour"), tourSpot = $("#tourSpot"), tourCard = $("#tourCard");
+  let tourStep = 0;
+  const tourOpen = () => tour.hasAttribute("open");
+  const tourSeen = () => { try { return localStorage.getItem(TOUR_KEY) === "done"; } catch (e) { return false; } };
+  function placeTour() {
+    if (!tourOpen()) return;
+    const r = $(TOUR[tourStep].target).getBoundingClientRect();
+    const vw = document.documentElement.clientWidth || window.innerWidth, vh = window.innerHeight;
+    const clamp = (v, min, max) => Math.max(min, Math.min(v, max));
+    const left = clamp(r.left - 4, 3, vw), top = clamp(r.top - 4, 3, vh);
+    const right = clamp(r.right + 4, 0, vw - 3), bottom = clamp(r.bottom + 4, 0, vh - 3);
+    Object.assign(tourSpot.style, { left: `${left}px`, top: `${top}px`, width: `${Math.max(0, right - left)}px`, height: `${Math.max(0, bottom - top)}px` });
+    const w = tourCard.offsetWidth, h = tourCard.offsetHeight, gap = 12, edge = 12;
+    let x = left, y = bottom + gap;
+    if (y + h > vh - edge) {
+      if (top - gap - h >= edge) y = top - gap - h;
+      else { y = top + 12; x = right + gap + w <= vw - edge ? right + gap : left - gap - w; }
+    }
+    tourCard.style.left = `${clamp(x, edge, vw - w - edge)}px`;
+    tourCard.style.top = `${clamp(y, edge, vh - h - edge)}px`;
+  }
+  function showTourStep(i) {
+    tourStep = i;
+    const s = TOUR[i], last = i === TOUR.length - 1;
+    $("#tourCount").textContent = `Step ${i + 1} of ${TOUR.length}`;
+    $("#tourTitle").textContent = s.title;
+    $("#tourText").textContent = s.text;
+    $("#tourBack").hidden = i === 0;
+    $("#tourSkip").hidden = last;
+    $("#tourNext").textContent = last ? "Paste my link" : "Next";
+    $(s.target).scrollIntoView({ block: "nearest" });
+    placeTour();
+    $("#tourNext").focus();
+  }
+  function startTour() {
+    setSheet(false);
+    if (drawerOpen()) closeDrawer();
+    document.documentElement.scrollTop = 0;
+    if (!tourOpen()) { if (typeof tour.showModal === "function") tour.showModal(); else tour.setAttribute("open", ""); }
+    showTourStep(0);
+  }
+  function endTour() {
+    if (!tourOpen()) return;
+    if (typeof tour.close === "function") tour.close(); else tour.removeAttribute("open");
+    try { localStorage.setItem(TOUR_KEY, "done"); } catch (e) { /* storage blocked */ }
+  }
+  $("#tourNext").addEventListener("click", () => {
+    if (tourStep < TOUR.length - 1) { showTourStep(tourStep + 1); return; }
+    endTour();
+    urlInput.focus();
+  });
+  $("#tourBack").addEventListener("click", () => showTourStep(tourStep - 1));
+  $("#tourSkip").addEventListener("click", endTour);
+  tour.addEventListener("cancel", e => { e.preventDefault(); endTour(); });
+  tour.addEventListener("keydown", e => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endTour(); }
+    else if (e.key === "ArrowRight" && tourStep < TOUR.length - 1) { e.preventDefault(); showTourStep(tourStep + 1); }
+    else if (e.key === "ArrowLeft" && tourStep > 0) { e.preventDefault(); showTourStep(tourStep - 1); }
+  });
+  $("#tourReplay").addEventListener("click", () => { closeKeys(); startTour(); });
+  window.addEventListener("resize", placeTour);
+  window.addEventListener("scroll", placeTour, true);
+
   function setView(v) { state.view = v; stage.dataset.view = v; layoutStage(); syncHash(); updateView(); }
 
   q.addEventListener("input", () => { state.query = q.value; clearPreview(); renderList(); });
@@ -1034,7 +1263,15 @@
     const tag = (e.target.tagName || "").toLowerCase();
     const typing = tag === "input" || tag === "textarea" || e.target.isContentEditable;
     if (e.key === "Escape" && drawerOpen() && !e.defaultPrevented) { closeDrawer(); return; }
-    if (typing || e.metaKey || e.ctrlKey || e.altKey || keys.hasAttribute("open")) return;
+    if (e.key === "Escape" && !typeBar.hidden && !e.defaultPrevented && !keys.hasAttribute("open") && !tourOpen() && (!typing || stage.contains(e.target))) {
+      e.preventDefault();
+      if (stage.contains(e.target)) e.target.blur();
+      const s = window.getSelection && window.getSelection();
+      if (s) s.removeAllRanges();
+      escapeSelect();
+      return;
+    }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey || keys.hasAttribute("open") || tourOpen()) return;
     if (e.key === "Escape" && sheetOpen()) { setSheet(false); return; }
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const actions = {
@@ -1095,4 +1332,5 @@
   renderMocks(); renderTheme(); updateView(); updateCats(); updateSwatches(); sizeDD.update();
   applyFonts(); renderSlots(); renderList(); renderSaved(); syncHash(); layoutStage();
   loadFont(state.heading); loadFont(state.body);
+  if (!tourSeen()) setTimeout(() => { if (!keys.hasAttribute("open") && !drawerOpen()) { startTour(); document.fonts && document.fonts.ready && document.fonts.ready.then(placeTour); } }, 400);
 })();

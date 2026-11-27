@@ -36,7 +36,6 @@
   <symbol id="i-search" viewBox="0 0 24 24"><path d="M17 17L21 21" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><path d="M19 11C19 6.58172 15.4183 3 11 3C6.58172 3 3 6.58172 3 11C3 15.4183 6.58172 19 11 19C15.4183 19 19 15.4183 19 11Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/></symbol>
   <symbol id="i-swap" viewBox="0 0 24 24"><path d="M15 19L15 6.65856C15 5.65277 15 5.14987 15.3087 5.02472C15.6173 4.89956 15.9806 5.25517 16.7071 5.96637L19 8.21091" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><path d="M9 5L9 17.3414C9 18.3472 9 18.8501 8.69134 18.9753C8.38268 19.1004 8.01942 18.7448 7.29289 18.0336L5 15.7891" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/></symbol>
   <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M19.5576 4L20.4551 4.97574C20.8561 5.41165 21.0566 5.62961 20.9861 5.81481C20.9155 6 20.632 6 20.0649 6C18.7956 6 17.2771 5.79493 16.1111 6.4733C15.3903 6.89272 14.8883 7.62517 14.0392 9M3 18H4.58082C6.50873 18 7.47269 18 8.2862 17.5267C9.00708 17.1073 9.50904 16.3748 10.3582 15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><path d="M19.5576 20L20.4551 19.0243C20.8561 18.5883 21.0566 18.3704 20.9861 18.1852C20.9155 18 20.632 18 20.0649 18C18.7956 18 17.2771 18.2051 16.1111 17.5267C15.2976 17.0534 14.7629 16.1815 13.6935 14.4376L10.7038 9.5624C9.63441 7.81853 9.0997 6.9466 8.2862 6.4733C7.47269 6 6.50873 6 4.58082 6H3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/></symbol>
-  <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M9 4h6M9 20h6M12 4v16" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/></symbol>
   <symbol id="i-al-left" viewBox="0 0 24 24"><path d="M4 6h16M4 10h10M4 14h16M4 18h10" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/></symbol>
   <symbol id="i-al-center" viewBox="0 0 24 24"><path d="M4 6h16M7 10h10M4 14h16M7 18h10" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/></symbol>
   <symbol id="i-al-right" viewBox="0 0 24 24"><path d="M4 6h16M10 10h10M4 14h16M10 18h10" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/></symbol>
@@ -135,7 +134,7 @@
     </div>
     </div>
 
-    <p class="side-foot">Click any text in the preview to rewrite it, or pick “Your website” under Site to try fonts on any link. Fonts load live from Google Fonts. Your own font files stay on this device. <a href="https://github.com/Tekcify/fontroom">Source on GitHub</a></p>
+    <p class="side-foot">Click any text in the preview to rewrite it, highlight it to restyle it, or pick “Your website” under Site to try fonts on any link. Fonts load live from Google Fonts. Your own font files stay on this device. <a href="https://github.com/Tekcify/fontroom">Source on GitHub</a></p>
   </aside>
 
   <main class="main">
@@ -159,7 +158,6 @@
         <span class="url-tag" id="urlTag" aria-hidden="true">Try your site</span>
         <input id="urlInput" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a link to any website, like linear.app">
       </label>
-      <button type="button" class="btn" id="selBtn" aria-pressed="false" title="Select text in the preview to change its font (T)"><svg class="ic sm"><use href="#i-cursor"/></svg><span class="lbl">Select text</span></button>
       <button type="submit" class="btn primary" id="urlGo">Preview</button>
     </form>
     <div class="typebar" id="typeBar" role="region" aria-label="Text styles" hidden>
@@ -182,6 +180,7 @@
           <button type="button" data-v="capitalize" aria-pressed="false" aria-label="Capitalise each word" title="Capitalise each word">Aa</button>
         </div>
         <label class="tcolor" title="Text colour"><input type="color" id="tColor" aria-label="Text colour"></label>
+        <div class="mark-ctl"><button type="button" class="btn" id="tMark" aria-pressed="false" title="Put a highlight behind this text">Highlight</button><label class="tcolor" title="Highlight colour"><input type="color" id="tMarkColor" value="#ffe066" aria-label="Highlight colour"></label></div>
         <button type="button" class="btn" id="tReset" title="Put this text back how the site had it">Reset</button>
         <button type="button" class="btn" id="tResetAll" hidden>Reset all</button>
       </div>
@@ -231,10 +230,27 @@
     <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Show both, website or app</dd></div>
     <div><dt><kbd>U</kbd></dt><dd>Try your own font file</dd></div>
     <div><dt><kbd>L</kbd></dt><dd>Try fonts on any website</dd></div>
-    <div><dt><kbd>T</kbd></dt><dd>Select text on a website to restyle it</dd></div>
+    <div><dt><kbd>T</kbd></dt><dd>Click any text in the preview to restyle it</dd></div>
     <div><dt><kbd>C</kbd></dt><dd>Get the code</dd></div>
     <div><dt><kbd>?</kbd></dt><dd>Show this list</dd></div>
   </dl>
+  <div class="keys-foot"><button type="button" class="btn" id="tourReplay">Replay the tour</button></div>
+</dialog>
+
+<dialog class="tour" id="tour" aria-labelledby="tourTitle" aria-describedby="tourText">
+  <div class="tour-spot" id="tourSpot" aria-hidden="true"></div>
+  <div class="tour-card" id="tourCard">
+    <div aria-live="polite">
+      <p class="tour-count" id="tourCount"></p>
+      <h2 id="tourTitle"></h2>
+      <p class="tour-text" id="tourText"></p>
+    </div>
+    <div class="tour-actions">
+      <button type="button" class="tour-skip" id="tourSkip">Skip</button>
+      <button type="button" class="btn" id="tourBack">Back</button>
+      <button type="button" class="btn primary" id="tourNext">Next</button>
+    </div>
+  </div>
 </dialog>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
